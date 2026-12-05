@@ -1,0 +1,35 @@
+name: Dorm watcher
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_notify:
+        description: "Send a test notification to the phone"
+        type: boolean
+        default: false
+
+concurrency:
+  group: dorm-watcher
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: playwright install --with-deps chromium
+      - run: python dorm_watcher.py
+        env:
+          VMU_USERNAME: ${{ secrets.VMU_USERNAME }}
+          VMU_PASSWORD: ${{ secrets.VMU_PASSWORD }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TEST_NOTIFY: ${{ inputs.test_notify && '1' || '0'
+          }}
