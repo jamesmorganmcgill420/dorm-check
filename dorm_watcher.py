@@ -30,11 +30,13 @@ WANTED_REGIONS = ["Kaunas"]
 # Only the dormitory whose name matches this is checked: "No. 2" (not No. 20 etc.) or "Vytauto".
 WANTED_DORM = re.compile(r"\bNo\.?\s*2\b|Vytauto", re.I)
 
-# Each scheduled run does one check. If it fails (slow site), it retries up to 3 times, 30 s apart.
+# Each scheduled run does one check. A working page loads in seconds, so a stuck attempt is dropped
+# after ~30 s and retried with a fresh browser, up to 6 times, within an 8 minute budget.
 CHECKS_PER_RUN = 1
 GAP_SECONDS = 0
-CHECK_ATTEMPTS = 3
-RETRY_WAIT = 30
+CHECK_ATTEMPTS = 6
+RETRY_WAIT = 5
+RUN_BUDGET_SECONDS = 480
 
 
 def notify(message, urgent=False):
@@ -76,16 +78,25 @@ def switch_to_english(page):
 
 
 def login(page):
-    page.goto(LOGIN_URL, wait_until="domcontentloaded", timeout=60000)
-    page.locator("input[type=password]").first.wait_for(state="visible")
-    page.wait_for_timeout(2000)
-    switch_to_english(page)
-    page.locator("input[type=password]").first.wait_for(state="visible")
-    page.wait_for_timeout(2000)
-    page.locator("input[type=password]").first.fill(PASSWORD)
-    page.locator("input[type=text], input[type=email], input:not([type])").first.fill(USERNAME)
-    page.locator("input[type=password]").first.press("Enter")
-    settle(page)
+    # The site sometimes rejects correct credentials; reloading the page and trying again fixes it.
+    for attempt in range(1, 4):
+        # "commit" = proceed as soon as the server starts answering, instead of waiting for the whole page.
+        page.goto(LOGIN_URL, wait_until="commit", timeout=30000)
+        page.locator("input[type=password]").first.wait_for(state="visible", timeout=30000)
+        page.wait_for_timeout(2000)
+        switch_to_english(page)
+        page.locator("input[type=password]").first.wait_for(state="visible")
+        page.wait_for_timeout(2000)
+        page.locator("input[type=password]").first.fill(PASSWORD)
+        page.locator("input[type=text], input[type=email], input:not([type])").first.fill(USERNAME)
+        page.locator("input[type=password]").first.press("Enter")
+        settle(page)
+        if page.locator("input[type=password]").count() == 0:
+            break  # password box is gone, so we are logged in
+        print(f"  login rejected (try {attempt} of 3), reloading and trying again")
+        page.wait_for_timeout(3000)
+    else:
+        raise RuntimeError("login was rejected 3 times in a row")
     print("  after login, page is:", page.url)
 
     if page.locator("select").count() < 3:
@@ -99,8 +110,8 @@ def login(page):
             hrefs = [a.get_attribute("href") for a in page.locator("a").all()]
             print("  student link not found. Links on the menu page:", hrefs)
             print("  opening the address directly instead")
-            page.goto(STUDENT_SEARCH_URL, wait_until="commit", timeout=90000, referer=page.url)
-        page.locator("select").first.wait_for(state="visible", timeout=90000)
+            page.goto(STUDENT_SEARCH_URL, wait_until="commit", timeout=45000, referer=page.url)
+        page.locator("select").first.wait_for(state="visible", timeout=45000)
         settle(page)
         page.wait_for_timeout(1500)
         print("  opened student rooms:", page.url)
@@ -172,6 +183,7 @@ def run_session(num_checks):
     Returns (regions_found, successful_checks, last_error)."""
     notified = set()
     successes, last_error = 0, None
+    started = time.time()
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -181,11 +193,14 @@ def run_session(num_checks):
                 if i > 0:
                     time.sleep(GAP_SECONDS)
                 for attempt in range(1, CHECK_ATTEMPTS + 1):
+                    if time.time() - started > RUN_BUDGET_SECONDS:
+                        print("  time budget used up, giving up on this run")
+                        break
                     try:
                         if context is None:  # (re)login when needed
                             context = browser.new_context(locale="en-US")
                             page = context.new_page()
-                            page.set_default_timeout(90000)
+                            page.set_default_timeout(45000)
                             login(page)
                         found = check_all_regions(page)
                         successes += 1
