@@ -41,6 +41,47 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 
+def diagnose():
+    """After a timeout, test each connection stage separately and print where it stops."""
+    import socket
+    import ssl
+    host = "studentas.vdu.lt"
+    print("  --- connection diagnosis ---")
+    t = time.time()
+    try:
+        ip = socket.gethostbyname(host)
+        print(f"  DNS ok ({ip}) in {time.time() - t:.1f}s")
+    except Exception as e:
+        print(f"  DNS FAILED after {time.time() - t:.1f}s: {e}")
+        return
+    t = time.time()
+    try:
+        sock = socket.create_connection((ip, 443), timeout=10)
+        print(f"  TCP connect ok in {time.time() - t:.1f}s")
+    except Exception as e:
+        print(f"  TCP connect FAILED after {time.time() - t:.1f}s: {e}")
+        return
+    t = time.time()
+    try:
+        sock.settimeout(10)
+        tls = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+        print(f"  TLS handshake ok in {time.time() - t:.1f}s")
+    except Exception as e:
+        print(f"  TLS handshake FAILED after {time.time() - t:.1f}s: {e}")
+        sock.close()
+        return
+    t = time.time()
+    try:
+        tls.sendall(f"GET /dormitory/login HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {USER_AGENT}\r\nConnection: close\r\n\r\n".encode())
+        first = tls.recv(200).decode("latin-1").split("\r\n")[0]
+        print(f"  HTTP reply in {time.time() - t:.1f}s: {first or '(empty reply)'}")
+    except Exception as e:
+        print(f"  HTTP reply FAILED after {time.time() - t:.1f}s: {e}")
+    finally:
+        tls.close()
+    print("  --- end diagnosis ---")
+
+
 def notify(message, urgent=False):
     # urgent=True sends at ntfy's highest priority (loud, long vibration, can bypass Do Not Disturb)
     headers = {"Priority": "urgent", "Tags": "rotating_light"} if urgent else {}
@@ -215,6 +256,8 @@ def run_session(num_checks):
                         traceback.print_exc()
                         last_error = e
                         print(f"Attempt {attempt} of {CHECK_ATTEMPTS} failed: {e}")
+                        if attempt == 1 and "Timeout" in str(e):
+                            diagnose()
                         try:
                             context.close()
                         except Exception:
