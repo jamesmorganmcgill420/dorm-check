@@ -1,0 +1,31 @@
+name: Diagnose connection
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Where is this server, and does the site answer?
+        run: |
+          UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          FMT="code=%{http_code} dns=%{time_namelookup}s tcp=%{time_connect}s tls=%{time_appconnect}s first_byte=%{time_starttransfer}s total=%{time_total}s ip=%{remote_ip}"
+          echo "== this runner =="
+          curl -sS -m 15 https://ipinfo.io/json | grep -E '"(ip|city|region|country|org)"' || echo "could not look up runner location"
+          echo
+          echo "== DNS for the site =="
+          getent hosts studentas.vdu.lt || echo "DNS lookup failed"
+          probe () {
+            echo "== $1 =="
+            for i in 1 2 3 4 5 6; do
+              OUT=$(curl -sS -o /dev/null -m 30 -A "$UA" -w "$FMT" "$2" 2>&1); RC=$?
+              echo "try $i: exit=$RC $OUT"
+              sleep 5
+            done
+            echo
+          }
+          probe "VMU dormitory login page" "https://studentas.vdu.lt/dormitory/login"
+          probe "VMU main site (control 1)" "https://www.vdu.lt"
+          probe "Neutral site (control 2)" "https://example.com"
