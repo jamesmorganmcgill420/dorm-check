@@ -30,13 +30,15 @@ WANTED_REGIONS = ["Kaunas"]
 # Only the dormitory whose name matches this is checked: "No. 2" (not No. 20 etc.) or "Vytauto".
 WANTED_DORM = re.compile(r"\bNo\.?\s*2\b|Vytauto", re.I)
 
-# Each scheduled run does one check. A working page loads in seconds, so a stuck attempt is dropped
-# after ~30 s and retried with a fresh browser, up to 6 times, within an 8 minute budget.
+# Each scheduled run does one check. When the site doesn't answer at all, retrying from the same
+# server doesn't help, so a run fails fast (about a minute) and the next run (new server) tries again.
 CHECKS_PER_RUN = 1
 GAP_SECONDS = 0
-CHECK_ATTEMPTS = 6
-RETRY_WAIT = 5
-RUN_BUDGET_SECONDS = 480
+CHECK_ATTEMPTS = 2
+RETRY_WAIT = 3
+RUN_BUDGET_SECONDS = 240
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+              "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 
 
 def notify(message, urgent=False):
@@ -81,7 +83,7 @@ def login(page):
     # The site sometimes rejects correct credentials; reloading the page and trying again fixes it.
     for attempt in range(1, 4):
         # "commit" = proceed as soon as the server starts answering, instead of waiting for the whole page.
-        page.goto(LOGIN_URL, wait_until="commit", timeout=30000)
+        page.goto(LOGIN_URL, wait_until="commit", timeout=20000)
         page.locator("input[type=password]").first.wait_for(state="visible", timeout=30000)
         page.wait_for_timeout(2000)
         switch_to_english(page)
@@ -198,7 +200,7 @@ def run_session(num_checks):
                         break
                     try:
                         if context is None:  # (re)login when needed
-                            context = browser.new_context(locale="en-US")
+                            context = browser.new_context(locale="en-US", user_agent=USER_AGENT)
                             page = context.new_page()
                             page.set_default_timeout(45000)
                             login(page)
